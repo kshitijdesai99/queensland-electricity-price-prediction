@@ -1,0 +1,17 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local data and notebook state
+/data/raw/aemo/
+/data/clean/
+/data/prepared/
+/data/availability/
+/__marimo__/

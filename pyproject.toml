@@ -1,0 +1,22 @@
+[project]
+name = "1-queensland-electricity-price-prediction"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Kshitij Desai", email = "kshitijdesai99@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "marimo>=0.26.1",
+]
+
+[project.scripts]
+1-queensland-electricity-price-prediction = "_1_queensland_electricity_price_prediction:main"
+
+[tool.uv.build-backend]
+module-name = "_1_queensland_electricity_price_prediction"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
