@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from aemo_dataset import TARGETS, build_dataset, open_dataset
+from aemo_dataset import TARGETS, build_dataset, iter_prepared_xy, open_dataset, prepare_dataset
 from aemo_features import FEATURES
 
 
@@ -74,3 +74,43 @@ class PreparedDatasetTest(unittest.TestCase):
         self.assertEqual(summary["test"]["y_shape"], [0, 12])
         with closing(open_dataset(self.path)) as connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM Y WHERE split = 'test'").fetchone(), (0,))
+
+    def test_recent_context_keeps_latest_training_rows_in_chronological_order(self):
+        splits = (
+            ("train", self.timestamp(1), self.timestamp(16)),
+            ("validation", self.timestamp(16), self.timestamp(29)),
+        )
+        rows = [
+            (self.origin + step * 300, {"price_signal": float(step)})
+            for step in (0, 1, 2, 3, 15)
+        ]
+        prepare_dataset(self.prices, rows, {"price_signal": "REAL"}, self.path, splits=splits)
+        with closing(open_dataset(self.path)) as connection:
+            recent = list(iter_prepared_xy(
+                connection, ["price_signal"], "train", self.timestamp(1), self.timestamp(16), latest=2,
+            ))
+        self.assertEqual([row[:2] for row in recent], [(self.origin + 600, 2.0), (self.origin + 900, 3.0)])
+
+    def test_custom_feature_columns_keep_order_and_report_unavailable_inputs(self):
+        columns = {"price_signal": "REAL", "calendar_flag": "INTEGER"}
+        rows = [
+            (self.origin, {"price_signal": -4.25, "calendar_flag": 3}),
+            (self.origin + 12 * 300, {"price_signal": 1.5}),
+        ]
+        summary = prepare_dataset(self.prices, iter(rows), columns, self.path, splits=self.splits)
+        self.assertEqual(summary["train"]["x_shape"], [1, 2])
+        self.assertEqual(summary["train"]["y_shape"], [1, 12])
+        self.assertEqual(summary["validation"]["input_skips"], 1)
+        with closing(open_dataset(self.path)) as connection:
+            self.assertEqual(
+                [(row[1], row[2]) for row in connection.execute("PRAGMA table_info(X)")][2:],
+                list(columns.items()),
+            )
+            self.assertEqual(
+                connection.execute("SELECT * FROM X").fetchall(),
+                [("train", self.timestamp(0), -4.25, 3)],
+            )
+            self.assertEqual(
+                connection.execute("SELECT missing_features FROM unavailable_inputs").fetchall(),
+                [("calendar_flag",)],
+            )

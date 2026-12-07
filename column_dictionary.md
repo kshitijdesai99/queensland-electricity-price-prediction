@@ -4,6 +4,20 @@ This reference lists **every column exposed by the three raw datasets**, includi
 
 It is a reference for discussing feature selection, not an approved feature list. The cleaned analysis tables contain a smaller selection of fields; inclusion here does not mean a column has already been cleaned or made available to the model.
 
+## Feature Set C supply inputs
+
+Feature Set C uses historical Queensland `DISPATCHREGIONSUM` results. All five source fields are in MW.
+
+| Field | Meaning |
+|---|---|
+| `AVAILABLEGENERATION` | Regional aggregate of generation availability from bids. |
+| `DISPATCHABLEGENERATION` | Regional dispatched generation target, including scheduled and semi-scheduled generating units and applicable scheduled bidirectional generation. |
+| `SS_SOLAR_CLEAREDMW` | Aggregate dispatch target for semi-scheduled solar generation in the region. |
+| `SS_WIND_CLEAREDMW` | Aggregate dispatch target for semi-scheduled wind generation in the region. |
+| `NETINTERCHANGE` | Net interconnector flow from the regional reference node. Positive values indicate net export and negative values indicate net import. |
+
+The generation targets describe the historical dispatch solution. AEMO reports measured output separately, for example as `INITIALMW` in `DISPATCHLOAD`. The feature inputs use dispatch records and apply the existing `LASTCHANGED` buffer. The solar and wind inputs cover semi-scheduled units and exclude rooftop and other non-scheduled generation. [AEMO regional dispatch fields](https://visualisations.aemo.com.au/aemo/di-help/Content/Data_Model/MMS_Data_Model_Upgrade_Report_53.pdf#page=68) · [AEMO targets and measured output](https://www.aemo.com.au/-/media/files/electricity/nem/security_and_reliability/dispatch/policy_and_process/demand-terms-in-emms-data-model.pdf#page=27)
+
 ## How to read the examples
 
 - Examples are **actual values from the saved acquisition samples**, not invented values. Up to three distinct nonblank values are shown per column when available.
@@ -191,7 +205,7 @@ This table contains dispatch quantities beyond demand. Many supply fields are sc
 | `LOWERREGREQ` | Total regional requirement for lower FCAS (continuous regulation). | MW | *(blank/missing)* | Retired/unused in the reference schema; do not treat zeros as proof of useful coverage. Blank in at least one sampled row. No nonblank value in the saved examples; full-history availability not checked. |
 | `LOWERREGVIOLATION` | Unsatisfied/violated quantity for the regional lower FCAS (continuous regulation) requirement. | MW | *(blank/missing)* | Retired/unused in the reference schema; do not treat zeros as proof of useful coverage. Blank in at least one sampled row. No nonblank value in the saved examples; full-history availability not checked. |
 | `LRCSURPLUS` | Historical reserve surplus above a low-reserve requirement. Retired in 2006, before this project history. | MW | *(blank/missing)* | Retired/unused in the reference schema; do not treat zeros as proof of useful coverage. Blank in at least one sampled row. No nonblank value in the saved examples; full-history availability not checked. |
-| `NETINTERCHANGE` | Net flow on interconnectors at the regional reference node. It represents exchange with other regions; check the AEMO sign convention before calling positive values imports or exports. | MW | `283.87`; `262.5`; `263.79` | Availability at prediction time and full-history completeness still require review. |
+| `NETINTERCHANGE` | Net interconnector flow from the regional reference node. Positive values are net exports and negative values are net imports. | MW | `283.87`; `262.5`; `263.79` | Used with the existing historical availability rule. |
 | `RAISE1SECACTUALAVAILABILITY` | Calculated availability for raise FCAS (1-second response), adjusted using generator operating limits (FCAS trapeziums). Not simply total generator capacity. | MW | `1061` | Absent from at least one sampled source schema. |
 | `RAISE1SECLOCALDISPATCH` | Amount of raise FCAS (1-second response) scheduled locally in the region. | MW | `41` | Absent from at least one sampled source schema. |
 | `RAISE5MINACTUALAVAILABILITY` | Calculated availability for raise FCAS (5-minute response), adjusted using generator operating limits (FCAS trapeziums). Not simply total generator capacity. | MW | `233`; `73`; `1121` | Availability at prediction time and full-history completeness still require review. |

@@ -1,23 +1,24 @@
-"""Prepare aligned Feature Set A inputs and 12 actual prices per window."""
+"""Prepare chronological feature matrices and their 12 actual price targets."""
 
 import json
 import sqlite3
 from bisect import bisect_right
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from aemo_cleaning import open_cleaned
 from aemo_features import (
     AEST,
-    FEATURES,
+    FEATURE_COLUMNS,
     HORIZON,
     INTERVAL,
     TRAINING_START,
     TRAINING_STOP,
-    iter_feature_candidates,
+    iter_price_features,
     load_price_history,
+    target_slots,
 )
 
 
@@ -36,11 +37,15 @@ def _aest(epoch):
     return datetime.fromtimestamp(epoch, AEST).isoformat(sep=" ")
 
 
-def _make_schema(connection):
-    columns = [
-        f"{column} {'INTEGER' if column in ('hour_of_day', 'day_of_week') else 'REAL'} NOT NULL"
-        for column in FEATURES
-    ]
+def _make_schema(connection, feature_columns):
+    reserved = {"split", "prediction_at", "target_start", "target_end", *TARGETS}
+    names = [name.casefold() for name in feature_columns]
+    if not names or len(names) != len(set(names)) or reserved.intersection(names):
+        raise ValueError("Feature names must be nonempty, unique and distinct from metadata and targets")
+    if any(not name.isidentifier() or kind not in ("INTEGER", "REAL") for name, kind in feature_columns.items()):
+        raise ValueError("Expected feature identifiers with INTEGER or REAL column types")
+    feature_sql = ", ".join(f'"{column}"' for column in feature_columns)
+    columns = [f'"{column}" {kind} NOT NULL' for column, kind in feature_columns.items()]
     columns.extend(f"{column} REAL NOT NULL" for column in TARGETS)
     connection.executescript(f"""
         CREATE TABLE windows (
@@ -51,7 +56,7 @@ def _make_schema(connection):
             {", ".join(columns)}
         ) STRICT, WITHOUT ROWID;
         CREATE VIEW X AS
-            SELECT split, prediction_at, {", ".join(FEATURES)}
+            SELECT split, prediction_at, {feature_sql}
             FROM windows ORDER BY prediction_at;
         CREATE VIEW Y AS
             SELECT split, prediction_at, target_start, target_end, {", ".join(TARGETS)}
@@ -67,13 +72,18 @@ def _make_schema(connection):
     """)
 
 
-def _prepared_rows(prices, splits, summary, unavailable):
+def _prepared_rows(prices, feature_rows, feature_names, splits, summary, unavailable):
     if not prices:
         return
     starts = [int(datetime.fromisoformat(start).timestamp()) for _, start, _ in splits]
     stops = [int(datetime.fromisoformat(stop).timestamp()) for _, _, stop in splits]
     last_observed_slot = max(prices)
-    for _, _, x, targets in iter_feature_candidates(prices, last_origin=last_observed_slot - INTERVAL):
+    previous_origin = None
+    for origin, features in feature_rows:
+        if origin % INTERVAL or (previous_origin is not None and origin <= previous_origin):
+            raise ValueError("Feature cutoffs must be unique, chronological five-minute timestamps")
+        previous_origin = origin
+        targets = target_slots(origin)
         first, last = targets[0], targets[-1]
         index = bisect_right(stops, first)
         if index == len(splits) or first < starts[index]:
@@ -82,11 +92,11 @@ def _prepared_rows(prices, splits, summary, unavailable):
         report = summary[name]
         fits = last < stops[index] and last <= last_observed_slot
         complete = fits and all(slot in prices for slot in targets)
-        missing = [feature for feature in FEATURES if x[feature] is None]
+        missing = [feature for feature in feature_names if features.get(feature) is None]
         if missing:
             report["unavailable_input_timestamps"] += 1
             if name != "train":
-                unavailable.append((name, x["prediction_at"], _aest(first), ", ".join(missing), int(complete)))
+                unavailable.append((name, _aest(origin), _aest(first), ", ".join(missing), int(complete)))
         if not fits:
             report["target_boundary_skips"] += 1
             continue
@@ -105,20 +115,22 @@ def _prepared_rows(prices, splits, summary, unavailable):
             report["first_label"] = target_start
         report["last_label"] = target_end
         yield (
-            name, x["prediction_at"], target_start, target_end,
-            *(x[feature] for feature in FEATURES),
+            name, _aest(origin), target_start, target_end,
+            *(features[feature] for feature in feature_names),
             *(prices[slot][0] for slot in targets),
         )
 
 
-def build_dataset(prices=None, destination=DATASET_DB, *, splits=SPLITS):
-    """Write X and Y as chronological views of the same prepared rows."""
-    if prices is None:
-        with closing(open_cleaned()) as connection:
-            prices = load_price_history(connection, splits[0][1], splits[-1][2])
+def prepare_dataset(prices, feature_rows, feature_columns, destination, *, splits=SPLITS):
+    """Write X and Y from chronological (epoch seconds, feature values) rows.
+
+    Feature columns map names to INTEGER or REAL. Supply finite numeric values,
+    with a missing key or None for an unavailable feature.
+    """
+    feature_names = tuple(feature_columns)
     summary = {
         name: {
-            "x_shape": [0, len(FEATURES)],
+            "x_shape": [0, len(feature_names)],
             "y_shape": [0, len(TARGETS)],
             "x_missing_values": 0,
             "y_missing_values": 0,
@@ -137,11 +149,11 @@ def build_dataset(prices=None, destination=DATASET_DB, *, splits=SPLITS):
     with TemporaryDirectory(dir=destination.parent) as working:
         staged_path = Path(working) / destination.name
         with closing(sqlite3.connect(staged_path)) as connection:
-            _make_schema(connection)
-            parameters = ", ".join(["?"] * (4 + len(FEATURES) + len(TARGETS)))
+            _make_schema(connection, feature_columns)
+            parameters = ", ".join(["?"] * (4 + len(feature_names) + len(TARGETS)))
             connection.executemany(
                 f"INSERT INTO windows VALUES ({parameters})",
-                _prepared_rows(prices, splits, summary, unavailable),
+                _prepared_rows(prices, feature_rows, feature_names, splits, summary, unavailable),
             )
             connection.executemany("INSERT INTO unavailable_inputs VALUES (?, ?, ?, ?, ?)", unavailable)
             connection.execute("INSERT INTO dataset_report VALUES (?)", (json.dumps(summary),))
@@ -150,8 +162,42 @@ def build_dataset(prices=None, destination=DATASET_DB, *, splits=SPLITS):
     return summary
 
 
+def build_dataset(prices=None, destination=DATASET_DB, *, splits=SPLITS):
+    """Build the existing Feature Set A dataset through the shared writer."""
+    if prices is None:
+        with closing(open_cleaned()) as connection:
+            prices = load_price_history(connection, splits[0][1], splits[-1][2])
+    last_origin = max(prices, default=0) - INTERVAL
+    rows = ((origin, features) for origin, _, features in iter_price_features(prices, last_origin=last_origin))
+    return prepare_dataset(prices, rows, FEATURE_COLUMNS, destination, splits=splits)
+
+
 def open_dataset(path=DATASET_DB):
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+
+
+def prepared_feature_names(connection):
+    return tuple(
+        row[1] for row in connection.execute("PRAGMA table_info(X)")
+        if row[1] not in ("split", "prediction_at")
+    )
+
+
+def iter_prepared_xy(connection, feature_names, split, start, stop, *, latest=None):
+    """Read one split in order, optionally keeping only its newest rows."""
+    feature_sql = ", ".join('"' + name.replace('"', '""') + '"' for name in feature_names)
+    bounds = tuple(
+        (datetime.fromisoformat(boundary) - timedelta(seconds=INTERVAL)).isoformat(sep=" ")
+        for boundary in (start, stop)
+    )
+    order = "ORDER BY prediction_at" if latest is None else "ORDER BY prediction_at DESC LIMIT ?"
+    parameters = (split, *bounds) if latest is None else (split, *bounds, latest)
+    rows = connection.execute(f"""
+        SELECT unixepoch(prediction_at), {feature_sql}, {", ".join(TARGETS)}
+        FROM windows WHERE split = ? AND prediction_at >= ? AND prediction_at < ?
+        {order}
+    """, parameters)
+    return rows if latest is None else reversed(rows.fetchall())
 
 
 if __name__ == "__main__":

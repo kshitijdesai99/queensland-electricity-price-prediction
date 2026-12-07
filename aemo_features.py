@@ -21,6 +21,10 @@ LAGS = {
     "price_lag_24h": DAY,
 }
 FEATURES = ("price_current", *LAGS, "price_mean_60m", "price_std_60m", "hour_of_day", "day_of_week")
+FEATURE_COLUMNS = {
+    name: "INTEGER" if name in ("hour_of_day", "day_of_week") else "REAL"
+    for name in FEATURES
+}
 
 
 def load_price_history(connection, start=TRAINING_START, stop=TRAINING_STOP):
@@ -39,18 +43,38 @@ def _is_late(slot, changed):
     return changed is not None and changed - slot > LATE_UPDATE_LIMIT
 
 
-def iter_feature_candidates(prices, *, last_origin=None):
-    """Yield as-of features and their exact next 12 target timestamps."""
-    if not prices:
-        return
-
+def historical_price_availability(prices):
+    """Map eligible input prices to their first usable historical cutoff."""
     # LASTCHANGED plus five minutes estimates availability of the archived value.
     # The settlement bound keeps a future target out of the input history.
-    available_at = {
+    return {
         slot: max(slot, changed + BUFFER)
         for slot, (_, changed) in prices.items()
         if changed is not None and not _is_late(slot, changed)
     }
+
+
+def price_grid(prices, start, end):
+    """Keep each settlement slot with its input value and first eligible cutoff."""
+    import numpy as np
+
+    eligible = historical_price_availability(prices)
+    slots = range(start, end + 1, INTERVAL)
+    values = np.array([prices[slot][0] if slot in eligible else np.nan for slot in slots])
+    ready_at = np.array([eligible.get(slot, np.inf) for slot in slots])
+    return values, ready_at
+
+
+def target_slots(origin):
+    """Return the next 12 settlement timestamps on the five-minute grid."""
+    return range(origin + INTERVAL, origin + (HORIZON + 1) * INTERVAL, INTERVAL)
+
+
+def iter_price_features(prices, *, last_origin=None):
+    """Yield (cutoff, latest price timestamp, Feature Set A values) rows."""
+    if not prices:
+        return
+    available_at = historical_price_availability(prices)
 
     def price_as_of(slot, origin):
         ready = available_at.get(slot)
@@ -62,7 +86,7 @@ def iter_feature_candidates(prices, *, last_origin=None):
     event = next(events, None)
     latest = None
     if last_origin is None:
-        last_origin = max(prices) - HORIZON * INTERVAL
+        last_origin = max(prices)
     for origin in range(min(prices) + DAY, last_origin + 1, INTERVAL):
         while event is not None and event[0] <= origin:
             latest = event[1] if latest is None else max(latest, event[1])
@@ -88,9 +112,17 @@ def iter_feature_candidates(prices, *, last_origin=None):
             "hour_of_day": time_aest.hour,
             "day_of_week": time_aest.weekday(),
         }
-        targets = range(origin + INTERVAL, origin + (HORIZON + 1) * INTERVAL, INTERVAL)
-        # Target prices come from the unmasked history.
-        yield origin, latest, features, targets
+        yield origin, latest, features
+
+
+def iter_feature_candidates(prices, *, last_origin=None):
+    """Yield as-of features and their exact next 12 target timestamps."""
+    if not prices:
+        return
+    if last_origin is None:
+        last_origin = max(prices) - HORIZON * INTERVAL
+    for origin, latest, features in iter_price_features(prices, last_origin=last_origin):
+        yield origin, latest, features, target_slots(origin)
 
 
 def iter_feature_set_a(prices):

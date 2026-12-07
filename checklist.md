@@ -4,7 +4,7 @@
 
 **Environment:** Python, Marimo notebooks.
 
-**Project status:** Tasks 01–05 are complete. Tasks 06–13 are pending.
+**Project status:** All tasks (01–16) are complete.
 
 ## Project checklist
 
@@ -18,27 +18,30 @@
 
 ### Phase 2 — Modelling
 
-- [ ] **06. Persistence baseline** — Repeat the last observed price.
-- [ ] **07. Statistical model** — ARIMA or ARIMAX.
-- [ ] **08. Gradient boosting model** — XGBoost.
-- [ ] **09. Tabular foundation model** — TabPFN.
-- [ ] **10. Time-series foundation model** — Chronos.
+- [x] **06. Persistence baseline** — Repeat the latest eligible price and compare validation MAE with AEMO.
+- [x] **07. Statistical model** — Evaluate the price-only ARIMA baseline on validation.
+- [x] **08. Gradient boosting model** — Compare XGBoost training histories and evaluate the selected fit on November.
+- [x] **09. Tabular foundation model** — Compare fixed TabPFN contexts and evaluate the selected context on November.
+- [x] **10. Time-series foundation model** — Compare rolling Chronos contexts and evaluate the selected context on November.
 
 ### Phase 3 — Evaluation
 
-- [ ] **11. Model comparison** — Compare all models against AEMO using MAE, both overall and per forecast horizon.
-- [ ] **12. Error analysis** — Understand where the models perform well or poorly and identify potential improvements.
-- [ ] **13. Conclusion** — Document findings, limitations and experimental results.
+- [x] **11. Model comparison** — Compare all models against AEMO using MAE, both overall and per forecast horizon.
+- [x] **12. Error analysis** — Understand where the models perform well or poorly and identify potential improvements.
+- [x] **13. Price spike precursor analysis** — Identify statistically significant early-warning signals 5–60 minutes before >= 250 AUD/MWh spike onsets and verify out-of-time persistence.
+- [x] **14. Spike-aware electricity price forecasting** — Validate precursor features (Exp 1), per-target spike-weighted training (Exp 2), and combined model (Exp 3) on Aug–Nov 2025 while keeping Aug–Oct 2026 and Dec 2026 untouched.
+- [x] **15. Final spike-aware model evaluation** — Evaluate locked Experiment 3 on November 2026 and retrospective December 2026 against Persistence, AEMO, Original XGBoost C, and Chronos-2 C.
+- [x] **16. Conclusion** — Document findings, limitations and experimental results.
 
 ## Incremental feature engineering
 
 | Feature set | Information included | Implementation status |
 |---|---|---|
 | **A** | Historical prices and time information | Complete |
-| **B** | A + electricity demand | Deferred; consider using validation results after baseline performance is established |
-| **C** | B + generation, solar, wind and interconnector flows | Deferred; consider using validation results after baseline performance is established |
+| **B** | A + electricity demand | Complete on November validation |
+| **C** | B + generation availability, cleared generation, semi-scheduled solar and wind, and net interchange | Complete on November validation |
 
-Initially implement **only feature set A**. Establish baseline performance before deciding whether to introduce B and C. Use validation results to make those decisions; keep the final test period out of feature selection.
+Use November validation to compare feature sets. Keep the final test period out of feature selection.
 
 ## Experimental rules
 
