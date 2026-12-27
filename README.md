@@ -1,10 +1,12 @@
 # Queensland electricity price forecasting
 
-Predict the next hour of wholesale spot prices in Queensland (QLD1) at five-minute resolution and compare the 12 predictions with AEMO’s five-minute predispatch forecasts.
+I forecast Queensland’s wholesale electricity prices at five-minute intervals for the next hour. I compared each of the 12 predictions with the Australian Energy Market Operator (AEMO) forecast for the same interval.
 
-## Progress
+Across 1,634 forecast windows from 1 to 6 December 2026, a pretrained time series model called Chronos-2 reduced mean absolute error (MAE) by **12.59%** compared with AEMO, from 13.447 to 11.754 Australian dollars per megawatt-hour. AEMO had the lowest error at five minutes. Chronos-2 had lower error than AEMO at every interval from 10 to 60 minutes ahead.
 
-All tasks (01–16) are complete. The [Marimo notebook](notebook.py) covers acquisition, cleaning, exploratory analysis, Feature Sets A–C, November validation of persistence, ARIMA/ARIMAX, XGBoost, TabPFN and Chronos, independent December test evaluation, error analysis, price spike precursor analysis, spike-aware XGBoost validation, final cumulative evaluation, and the project conclusion. The [project checklist](checklist.md) and [column dictionary](column_dictionary.md) record the work and data definitions.
+## Evaluation
+
+The [notebook](notebook.py) follows the data from acquisition through model selection and price spike analysis. November results determined the model settings before the December test. See the [checklist](checklist.md) for completed experiments and the [column dictionary](column_dictionary.md) for field definitions.
 
 | Split | Target period (AEST) | Prepared X | Prepared Y |
 |---|---|---:|---:|
